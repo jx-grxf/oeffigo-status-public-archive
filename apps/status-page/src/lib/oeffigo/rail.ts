@@ -101,7 +101,7 @@ function vehicleSvg(light: string): string {
     )
     .join("");
   return (
-    `<g class="og-rail-vehicle">` +
+    `<g>` +
     // Einholmstromabnehmer der Lok, Schleifleiste am Draht.
     `<path d="M22 ${top}L28 ${(top + WIRE_Y) / 2}L24 ${WIRE_Y + 1}" fill="none" stroke="var(--foreground)" stroke-width="1.1" stroke-linejoin="round"/>` +
     `<line x1="20" y1="${WIRE_Y + 1}" x2="29" y2="${WIRE_Y + 1}" stroke="var(--foreground)" stroke-width="1.3" stroke-linecap="round"/>` +
@@ -167,13 +167,16 @@ export function railHtml(
   const light = tone(
     worst === "down" ? "down" : worst === "slow" ? "degraded" : "operational",
   );
+  // Percent of the track: the vehicle layer is as wide as the track, so the
+  // browser can move it on the compositor instead of repainting the SVG.
+  const at = (x: number) => `${((x / WIDTH) * 100).toFixed(3)}%`;
   const vars = [
-    ...STOPS.map((x, i) => `--x${i}:${x}px`),
-    `--rest:${stand}px`,
-    `--stand:${stand}px`,
+    ...STOPS.map((x, i) => `--x${i}:${at(x)}`),
+    `--rest:${at(stand)}`,
+    `--stand:${at(stand)}`,
     `--dur:${worst === "slow" ? 30 : 18}s`,
-    `--exit:${WIDTH + TRAIN_HALF + 10}px`,
-    `--enter:${-TRAIN_HALF - 10}px`,
+    `--exit:${at(WIDTH + TRAIN_HALF + 10)}`,
+    `--enter:${at(-TRAIN_HALF - 10)}`,
   ].join(";");
   const labels = groups
     .map(
@@ -182,13 +185,16 @@ export function railHtml(
     )
     .join("");
   const svg =
-    `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" focusable="false" style="${vars}">` +
+    `<div class="og-rail-track">` +
+    `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" focusable="false">` +
     wireSvg() +
     segments(states).map(segmentSvg).join("") +
     groups.map((g, i) => stopSvg(STOPS[i], g.state)).join("") +
     groups.map((g, i) => signalSvg(STOPS[i], g.state)).join("") +
     (firstDown >= 0 ? barrierSvg(STOPS[firstDown]) : "") +
-    vehicleSvg(light) +
-    `</svg>`;
+    `</svg>` +
+    `<div class="og-rail-vehicle" style="${vars}">` +
+    `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" focusable="false">${vehicleSvg(light)}</svg>` +
+    `</div></div>`;
   return `<div class="og-rail${compact ? " og-rail--compact" : ""}" data-pace="${worst}" aria-hidden="true">${svg}<div class="og-rail-labels">${labels}</div></div>`;
 }

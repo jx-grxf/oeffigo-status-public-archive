@@ -342,6 +342,23 @@ export function bucketBounds(range: Range, now: number): [number, number][] {
   return bounds;
 }
 
+/** Start of the bucket holding `ms`, or null outside the range. */
+export function bucketStartOf(
+  bounds: readonly [number, number][],
+  ms: number,
+): number | null {
+  let lo = 0;
+  let hi = bounds.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [start, end] = bounds[mid];
+    if (ms < start) hi = mid - 1;
+    else if (ms >= end) lo = mid + 1;
+    else return start;
+  }
+  return null;
+}
+
 export type Bucket = {
   start: string;
   end: string;

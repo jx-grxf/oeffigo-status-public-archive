@@ -343,7 +343,7 @@ export function FloatingButton({
                               <span className="truncate">
                                 {THEMES[theme].name}
                               </span>
-                              <span className="font-commit-mono text-muted-foreground truncate text-xs">
+                              <span className="text-muted-foreground truncate font-mono text-xs">
                                 by {THEMES[theme].author.name}
                               </span>
                               <Check

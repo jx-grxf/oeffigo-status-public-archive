@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   bucketBounds,
   bucketLevel,
+  bucketStartOf,
   buildRange,
   countCauses,
   countMinutes,
@@ -332,4 +333,17 @@ test("a note after the resolution does not stretch an impact", () => {
     intervals.map((i) => [i.impact, i.from, i.to]),
     [["major_outage", at(0), at(30)]],
   );
+});
+
+test("bucketStartOf finds the bar of a slot and nothing outside the range", () => {
+  const now = Date.parse("2026-11-30T12:10:00Z");
+  for (const range of ["24h", "7d", "30d", "90d"]) {
+    const bounds = bucketBounds(range, now);
+    for (const [start, end] of bounds) {
+      assert.equal(bucketStartOf(bounds, start), start);
+      assert.equal(bucketStartOf(bounds, end - 1), start);
+    }
+    assert.equal(bucketStartOf(bounds, bounds[0][0] - 1), null);
+    assert.equal(bucketStartOf(bounds, bounds.at(-1)[1]), null);
+  }
 });

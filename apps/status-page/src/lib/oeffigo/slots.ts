@@ -2,6 +2,9 @@ import type { Client } from "@libsql/client";
 import { reportResolvedAt } from "@openstatus/ui/components/blocks/status.utils";
 
 import {
+  addCauses,
+  bucketBounds,
+  bucketStartOf,
   buildRange,
   type Causes,
   countCauses,
@@ -56,6 +59,8 @@ const serviceOfComponent = new Map<number, string>(
 // Look past the slot edges so a confirmed outage can reach back into the previous slot.
 const EDGE_MS = 6 * 60_000;
 const DAY_MS = 86_400_000;
+// Same rule as buildRange's `since`: measured or paused minutes count as data.
+const slotHasData = "operational + degraded + partial + down + paused > 0";
 
 async function readManual(client: Client, now: number) {
   const rows = await client.execute(
@@ -248,7 +253,11 @@ const rangeDays: Record<Range, number> = {
   "90d": 91,
 };
 
-async function readCauses(client: Client, since: number) {
+async function readCauses(
+  client: Client,
+  since: number,
+  bounds: readonly [number, number][],
+) {
   const by = new Map<string, Causes>();
   try {
     const rows = await client.execute({
@@ -256,11 +265,15 @@ async function readCauses(client: Client, since: number) {
       args: [since],
     });
     for (const row of rows.rows) {
+      const bucket = bucketStartOf(bounds, Number(row.slot_start));
+      if (bucket === null) continue;
       try {
-        by.set(
-          `${row.service}:${row.slot_start}`,
+        const key = `${row.service}:${bucket}`;
+        const merged = addCauses(
+          by.get(key),
           JSON.parse(String(row.causes)) as Causes,
         );
+        if (merged) by.set(key, merged);
       } catch {
         // Eine kaputte Zeile heißt: keine Ursache für diesen Abschnitt.
       }
@@ -271,30 +284,44 @@ async function readCauses(client: Client, since: number) {
   return by;
 }
 
+// The database sums the slots per bar: 90 days of raw slots passed libSQL's 10 MB
+// response limit (RESPONSE_TOO_LARGE, so "90 Tage" answered 503).
 export async function readRange(
   client: Client,
   range: Range,
   now: number,
 ): Promise<RangeHistory> {
   const since = now - rangeDays[range] * DAY_MS - DAY_MS;
-  const [rows, causes] = await Promise.all([
+  const bounds = bucketBounds(range, now);
+  const [rows, first, causes] = await Promise.all([
     client.execute({
-      sql: `SELECT slot_start, service, ${levels.join(", ")} FROM oeffigo_slot WHERE slot_start >= ?`,
+      sql: `WITH bar(s, e) AS (VALUES ${bounds.map(() => "(?, ?)").join(", ")})
+        SELECT bar.s AS slot_start, o.service, ${levels.map((l) => `SUM(o.${l}) AS ${l}`).join(", ")}
+        FROM bar JOIN oeffigo_slot o ON o.slot_start >= bar.s AND o.slot_start < bar.e
+        GROUP BY bar.s, o.service`,
+      args: bounds.flat(),
+    }),
+    client.execute({
+      sql: `SELECT MIN(slot_start) AS at FROM oeffigo_slot WHERE slot_start >= ? AND ${slotHasData}`,
       args: [since],
     }),
-    readCauses(client, since),
+    readCauses(client, since, bounds),
   ]);
-  return buildRange(
-    range,
-    rows.rows.map((row) => ({
-      start: Number(row.slot_start),
-      service: String(row.service),
-      counts: Object.fromEntries(
-        levels.map((l) => [l, Number(row[l] ?? 0)]),
-      ) as MinuteCounts,
-      causes: causes.get(`${row.service}:${row.slot_start}`),
-    })),
-    now,
-    ids,
-  );
+  const at = first.rows[0]?.at;
+  return {
+    ...buildRange(
+      range,
+      rows.rows.map((row) => ({
+        start: Number(row.slot_start),
+        service: String(row.service),
+        counts: Object.fromEntries(
+          levels.map((l) => [l, Number(row[l] ?? 0)]),
+        ) as MinuteCounts,
+        causes: causes.get(`${row.service}:${row.slot_start}`),
+      })),
+      now,
+      ids,
+    ),
+    since: at == null ? null : new Date(Number(at)).toISOString(),
+  };
 }

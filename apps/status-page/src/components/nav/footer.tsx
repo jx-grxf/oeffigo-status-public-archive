@@ -80,7 +80,7 @@ export function Footer({
             date={new Date(dataUpdatedAt)}
             side="top"
             align="end"
-            className="text-muted-foreground/70 mr-2 flex items-center gap-1.5"
+            className="text-muted-foreground mr-2 flex items-center gap-1.5"
           >
             {isMounted ? (
               <>

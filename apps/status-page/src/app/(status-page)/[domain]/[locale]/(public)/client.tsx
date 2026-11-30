@@ -519,14 +519,21 @@ function formatDay(locale: Locale, date: Date) {
   });
 }
 
-function useClock() {
-  const [now, setNow] = useState<number | null>(null);
+// Starts at the server's time so the first render matches the server HTML.
+function useClock(start: number | null) {
+  const [now, setNow] = useState<number | null>(start);
   useEffect(() => {
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
   return now;
+}
+
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return mounted;
 }
 
 // Rendered only after mount, so the viewer's own time zone is safe here.
@@ -578,9 +585,12 @@ function eventTone(status: StatusType) {
 
 export function Client({
   preview,
+  initial,
 }: {
   /** Nur /proto/seite: Testdaten statt Abfragen. */
   preview?: Preview;
+  /** Server-side 24h reading and the time it was read. */
+  initial?: { data: StatusData; at: number };
 } = {}) {
   const locale: Locale = useLocale() === "de" ? "de" : "en";
   const text = copy[locale];
@@ -588,7 +598,8 @@ export function Client({
   const trpc = useTRPC();
   const { domain } = useParams<{ domain: string }>();
   const prefix = usePathnamePrefix();
-  const now = useClock();
+  const now = useClock(initial?.at ?? null);
+  const mounted = useMounted();
   const [range, setRange] = useState<Range>("24h");
   const [opened, setOpened] = useState<Partial<Record<GroupId, boolean>>>({});
 
@@ -610,6 +621,10 @@ export function Client({
     queryKey: ["oeffigo-status", range],
     placeholderData: keepPreviousData,
     queryFn: () => fetchStatus(range),
+    initialData: range === "24h" ? initial?.data : undefined,
+    initialDataUpdatedAt: initial?.at,
+    // The server reading is seconds old; the 60 s poll picks up the next one.
+    staleTime: 30_000,
     enabled: !preview,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
@@ -618,15 +633,24 @@ export function Client({
   // The other ranges load behind the first one, so the picker switches without waiting.
   const queryClient = useQueryClient();
   const firstLoaded = data != null;
+  // Idle first, so the extra ranges never compete with the first paint on a phone.
   useEffect(() => {
     if (!firstLoaded || preview) return;
-    for (const other of ranges) {
-      void queryClient.prefetchQuery({
-        queryKey: ["oeffigo-status", other],
-        queryFn: () => fetchStatus(other),
-        staleTime: 60_000,
-      });
+    const prefetch = () => {
+      for (const other of ranges) {
+        void queryClient.prefetchQuery({
+          queryKey: ["oeffigo-status", other],
+          queryFn: () => fetchStatus(other),
+          staleTime: 60_000,
+        });
+      }
+    };
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(prefetch, { timeout: 4_000 });
+      return () => cancelIdleCallback(id);
     }
+    const timer = setTimeout(prefetch, 1_500);
+    return () => clearTimeout(timer);
   }, [firstLoaded, preview, queryClient]);
 
   const loading =
@@ -823,7 +847,7 @@ export function Client({
           </div>
         ) : (
           <div className="flex flex-col items-start gap-5">
-            <span className="bg-background/60 text-muted-foreground inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-sm backdrop-blur">
+            <span className="bg-card text-muted-foreground inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-sm">
               <span
                 className={cn(
                   "size-2 rounded-full",
@@ -957,7 +981,7 @@ export function Client({
                   <span className="font-medium" style={{ color: tone }}>
                     {text.maintenanceNow}
                   </span>
-                  {now ? (
+                  {mounted ? (
                     <span className="text-muted-foreground text-xs tabular-nums">
                       {formatTime(locale, maintenance.from)}–
                       {formatTime(locale, maintenance.to)}
@@ -1269,188 +1293,183 @@ export function Client({
         </div>
       </section>
 
-      <OutsideSection locale={locale} range={range} />
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
-        <section
-          aria-labelledby="reports-title"
-          className="bg-card rounded-xl border p-5 sm:p-6"
-        >
-          <div className="mb-5 flex items-baseline justify-between gap-4">
-            <h2 id="reports-title" className="text-lg font-semibold">
-              {text.reports}
-            </h2>
-            <Link
-              href={eventsHref}
-              className="text-muted-foreground hover:text-foreground text-sm font-normal"
-            >
-              {text.allEvents}
-            </Link>
-          </div>
-          {locale === "en" &&
-          page?.slug === "oeffigo" &&
-          [...recentReports, ...recentMaintenances].some((e) => e.german) ? (
-            <p className="text-muted-foreground mb-4 text-sm">
-              {text.reportLanguage}
-            </p>
-          ) : null}
-          {!page ? (
-            <Skeleton className="h-24 w-full" />
-          ) : recentReports.length === 0 && recentMaintenances.length === 0 ? (
-            <p className="text-muted-foreground">{text.noReports}</p>
-          ) : (
-            <ul className="-mx-5 -mb-5 divide-y border-t sm:-mx-6 sm:-mb-6">
-              {[
-                ...recentReports
-                  .filter((r) => !openIds.has(`report-${r.id}`))
-                  .map((report) => {
-                    const startedAt = new Date(
-                      Math.min(
-                        ...report.statusReportUpdates.map((u) =>
-                          u.date.getTime(),
-                        ),
+      <section
+        aria-labelledby="reports-title"
+        className="bg-card rounded-xl border p-5 sm:p-6"
+      >
+        <div className="mb-5 flex items-baseline justify-between gap-4">
+          <h2 id="reports-title" className="text-lg font-semibold">
+            {text.reports}
+          </h2>
+          <Link
+            href={eventsHref}
+            className="text-muted-foreground hover:text-foreground text-sm font-normal"
+          >
+            {text.allEvents}
+          </Link>
+        </div>
+        {locale === "en" &&
+        page?.slug === "oeffigo" &&
+        [...recentReports, ...recentMaintenances].some((e) => e.german) ? (
+          <p className="text-muted-foreground mb-4 text-sm">
+            {text.reportLanguage}
+          </p>
+        ) : null}
+        {!page ? (
+          <Skeleton className="h-24 w-full" />
+        ) : recentReports.length === 0 && recentMaintenances.length === 0 ? (
+          <p className="text-muted-foreground">{text.noReports}</p>
+        ) : (
+          <ul className="-mx-5 -mb-5 divide-y border-t sm:-mx-6 sm:-mb-6">
+            {[
+              ...recentReports
+                .filter((r) => !openIds.has(`report-${r.id}`))
+                .map((report) => {
+                  const startedAt = new Date(
+                    Math.min(
+                      ...report.statusReportUpdates.map((u) =>
+                        u.date.getTime(),
                       ),
-                    );
-                    return {
-                      key: `report-${report.id}`,
-                      at: startedAt,
-                      title: report.title,
-                      meta: durationLabel(
+                    ),
+                  );
+                  return {
+                    key: `report-${report.id}`,
+                    at: startedAt,
+                    title: report.title,
+                    meta: durationLabel(
+                      locale,
+                      startedAt,
+                      reportResolvedAt(report.statusReportUpdates),
+                    ),
+                    href: `${eventsHref}/report/${report.id}`,
+                    affected: report.statusReportsToPageComponents.map((c) =>
+                      serviceLabel(
+                        c.pageComponent.id,
                         locale,
-                        startedAt,
-                        reportResolvedAt(report.statusReportUpdates),
+                        c.pageComponent.name,
                       ),
-                      href: `${eventsHref}/report/${report.id}`,
-                      affected: report.statusReportsToPageComponents.map((c) =>
-                        serviceLabel(
-                          c.pageComponent.id,
-                          locale,
-                          c.pageComponent.name,
-                        ),
-                      ),
-                      body: (
-                        <StatusEventTimelineReport
-                          updates={updatesWithImpactChanges(report)}
-                        />
-                      ),
-                    };
-                  }),
-                ...recentMaintenances
-                  .filter((m) => !openIds.has(`maintenance-${m.id}`))
-                  .map((maintenance) => ({
-                    key: `maintenance-${maintenance.id}`,
-                    at: maintenance.from,
-                    title: maintenance.title,
-                    meta: text.maintenance,
-                    href: `${eventsHref}/maintenance/${maintenance.id}`,
-                    affected: maintenance.maintenancesToPageComponents.map(
-                      (c) =>
-                        serviceLabel(
-                          c.pageComponent.id,
-                          locale,
-                          c.pageComponent.name,
-                        ),
                     ),
                     body: (
-                      <StatusEventTimelineMaintenance
-                        maintenance={maintenance}
+                      <StatusEventTimelineReport
+                        updates={updatesWithImpactChanges(report)}
                       />
                     ),
-                  })),
-              ]
-                .toSorted((a, b) => b.at.getTime() - a.at.getTime())
-                .map((event) => (
-                  <li key={event.key}>
-                    <details className="group/event">
-                      <summary className="hover:bg-accent/40 focus-visible:ring-ring grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 px-5 py-3 focus-visible:ring-2 focus-visible:outline-none sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] sm:px-6 [&::-webkit-details-marker]:hidden">
-                        <span className="text-muted-foreground col-span-2 text-xs tabular-nums sm:col-span-1 sm:pt-0.5 sm:text-sm">
-                          {formatShortDay(locale, event.at)}
+                  };
+                }),
+              ...recentMaintenances
+                .filter((m) => !openIds.has(`maintenance-${m.id}`))
+                .map((maintenance) => ({
+                  key: `maintenance-${maintenance.id}`,
+                  at: maintenance.from,
+                  title: maintenance.title,
+                  meta: text.maintenance,
+                  href: `${eventsHref}/maintenance/${maintenance.id}`,
+                  affected: maintenance.maintenancesToPageComponents.map((c) =>
+                    serviceLabel(
+                      c.pageComponent.id,
+                      locale,
+                      c.pageComponent.name,
+                    ),
+                  ),
+                  body: (
+                    <StatusEventTimelineMaintenance maintenance={maintenance} />
+                  ),
+                })),
+            ]
+              .toSorted((a, b) => b.at.getTime() - a.at.getTime())
+              .map((event) => (
+                <li key={event.key}>
+                  <details className="group/event">
+                    <summary className="hover:bg-accent/40 focus-visible:ring-ring grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 px-5 py-3 focus-visible:ring-2 focus-visible:outline-none sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] sm:px-6 [&::-webkit-details-marker]:hidden">
+                      <span className="text-muted-foreground col-span-2 text-xs tabular-nums sm:col-span-1 sm:pt-0.5 sm:text-sm">
+                        {formatShortDay(locale, event.at)}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex items-start gap-1.5 font-medium">
+                          <ChevronRight
+                            aria-hidden
+                            className="text-muted-foreground mt-1 size-3.5 shrink-0 transition-transform duration-200 group-open/event:rotate-90 motion-reduce:transition-none"
+                          />
+                          {event.title}
                         </span>
-                        <span className="min-w-0">
-                          <span className="flex items-start gap-1.5 font-medium">
-                            <ChevronRight
-                              aria-hidden
-                              className="text-muted-foreground mt-1 size-3.5 shrink-0 transition-transform duration-200 group-open/event:rotate-90 motion-reduce:transition-none"
-                            />
-                            {event.title}
+                        {event.affected.length ? (
+                          <span className="text-muted-foreground block truncate pl-5 text-sm">
+                            {event.affected.join(" · ")}
                           </span>
-                          {event.affected.length ? (
-                            <span className="text-muted-foreground block truncate pl-5 text-sm">
-                              {event.affected.join(" · ")}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="text-muted-foreground pt-0.5 text-right text-xs tabular-nums">
-                          {event.meta}
-                        </span>
-                      </summary>
-                      <div className="px-5 pb-5 sm:pr-6 sm:pl-[calc(5.5rem+2.5rem)]">
-                        {event.body}
-                        <Link
-                          href={event.href}
-                          className="text-muted-foreground hover:text-foreground mt-3 inline-block text-sm underline underline-offset-4"
-                        >
-                          {text.readReport}
-                        </Link>
-                      </div>
-                    </details>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </section>
-
-        <aside className="flex flex-col gap-6">
-          <section
-            aria-labelledby="subscribe-title"
-            className="bg-card rounded-xl border p-5 sm:p-6"
-          >
-            <h2 id="subscribe-title" className="font-semibold">
-              {text.subscribeTitle}
-            </h2>
-            <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-              {text.subscribeText}
-            </p>
-            <SubscribeUpdates
-              className="mt-4 w-full rounded-full"
-              size="default"
-            />
-            <p className="text-muted-foreground mt-4 text-sm">
-              {text.feeds}{" "}
-              <a
-                href={`${feedBase}/feed/rss`}
-                className="hover:text-foreground underline underline-offset-4"
-              >
-                RSS
-              </a>
-              {" · "}
-              <a
-                href={`${feedBase}/feed/atom`}
-                className="hover:text-foreground underline underline-offset-4"
-              >
-                Atom
-              </a>
-            </p>
-          </section>
-          <section
-            aria-labelledby="method-title"
-            className="rounded-xl border p-5 sm:p-6"
-          >
-            <h2 id="method-title" className="font-semibold">
-              {text.method}
-            </h2>
-            <dl className="mt-3 flex flex-col gap-3 text-sm">
-              {text.methodItems.map(([term, detail]) => (
-                <div key={term}>
-                  <dt className="font-medium">{term}</dt>
-                  <dd className="text-muted-foreground leading-relaxed">
-                    {detail}
-                  </dd>
-                </div>
+                        ) : null}
+                      </span>
+                      <span className="text-muted-foreground pt-0.5 text-right text-xs tabular-nums">
+                        {event.meta}
+                      </span>
+                    </summary>
+                    <div className="px-5 pb-5 sm:pr-6 sm:pl-[calc(5.5rem+2.5rem)]">
+                      {event.body}
+                      <Link
+                        href={event.href}
+                        className="text-muted-foreground hover:text-foreground mt-3 inline-block text-sm underline underline-offset-4"
+                      >
+                        {text.readReport}
+                      </Link>
+                    </div>
+                  </details>
+                </li>
               ))}
-            </dl>
-          </section>
-        </aside>
+          </ul>
+        )}
+      </section>
+
+      <OutsideSection locale={locale} range={range} />
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <section
+          aria-labelledby="subscribe-title"
+          className="bg-card rounded-xl border p-5 sm:p-6"
+        >
+          <h2 id="subscribe-title" className="font-semibold">
+            {text.subscribeTitle}
+          </h2>
+          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
+            {text.subscribeText}
+          </p>
+          <SubscribeUpdates
+            className="mt-4 w-full rounded-full"
+            size="default"
+          />
+          <p className="text-muted-foreground mt-4 text-sm">
+            {text.feeds}{" "}
+            <a
+              href={`${feedBase}/feed/rss`}
+              className="hover:text-foreground underline underline-offset-4"
+            >
+              RSS
+            </a>
+            {" · "}
+            <a
+              href={`${feedBase}/feed/atom`}
+              className="hover:text-foreground underline underline-offset-4"
+            >
+              Atom
+            </a>
+          </p>
+        </section>
+        <section
+          aria-labelledby="method-title"
+          className="rounded-xl border p-5 sm:p-6"
+        >
+          <h2 id="method-title" className="font-semibold">
+            {text.method}
+          </h2>
+          <dl className="mt-3 flex flex-col gap-3 text-sm">
+            {text.methodItems.map(([term, detail]) => (
+              <div key={term}>
+                <dt className="font-medium">{term}</dt>
+                <dd className="text-muted-foreground leading-relaxed">
+                  {detail}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
     </div>
   );

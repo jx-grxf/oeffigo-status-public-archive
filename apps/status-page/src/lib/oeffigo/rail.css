@@ -18,8 +18,18 @@
 .og-rail-seg--quiet {
   opacity: 0.4;
 }
+.og-rail-track {
+  position: relative;
+  overflow: hidden;
+}
 .og-rail-vehicle {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   transform: translateX(var(--rest));
+}
+.og-rail .og-rail-vehicle svg {
+  overflow: visible;
 }
 .og-rail-labels {
   position: relative;
@@ -112,6 +122,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .og-rail-vehicle {
     animation: og-rail-run var(--dur) ease-in-out infinite;
+    will-change: transform;
   }
   .og-rail[data-pace="down"] .og-rail-vehicle {
     animation: og-rail-stand 4.5s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;

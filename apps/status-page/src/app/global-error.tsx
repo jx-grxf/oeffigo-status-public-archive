@@ -25,7 +25,7 @@ export default function GlobalError({
             <div className="bg-card mx-auto max-w-xl border text-center">
               <div className="flex flex-col gap-4 p-6 sm:p-12">
                 <div className="flex flex-col gap-1">
-                  <h2 className="font-cal text-foreground text-2xl">
+                  <h2 className="text-foreground text-2xl font-semibold">
                     Etwas ist schiefgelaufen
                   </h2>
                   <p className="text-muted-foreground text-sm sm:text-base">

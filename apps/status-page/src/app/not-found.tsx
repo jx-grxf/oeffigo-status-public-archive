@@ -29,7 +29,7 @@ function NotFoundContent() {
             <div className="flex flex-col gap-4 p-6 sm:p-12">
               <div className="flex flex-col gap-1">
                 <p className="text-foreground font-mono">404 Page not found</p>
-                <h2 className="font-cal text-foreground text-2xl">
+                <h2 className="text-foreground text-2xl font-semibold">
                   Oops, something went wrong.
                 </h2>
                 <p className="text-muted-foreground text-sm sm:text-base">

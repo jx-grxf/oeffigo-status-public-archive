@@ -36,6 +36,7 @@ import {
   StatusUpdates,
 } from "../status-page/status-updates";
 import { ThemeSwitcher } from "../themes/theme-switcher";
+import { WinterFlakes, WinterMark } from "./winter-mark";
 
 type Page = RouterOutputs["statusPage"]["get"];
 
@@ -77,8 +78,9 @@ function getStatusUpdateTypes(page: Page): StatusUpdateType[] {
 
 export function Header({
   className,
+  winter = false,
   ...props
-}: React.ComponentProps<"header">) {
+}: React.ComponentProps<"header"> & { winter?: boolean }) {
   const t = useExtracted();
   const trpc = useTRPC();
   const { domain } = useParams<{ domain: string }>();
@@ -97,12 +99,17 @@ export function Header({
         <StatusPageHeaderBrand className="w-auto sm:w-[150px]">
           <Link
             variant="unstyled"
-            className="flex items-center gap-2"
+            className="relative flex items-center gap-2"
             href={page?.homepageUrl || `/${prefix}`}
             target={page?.homepageUrl ? "_blank" : undefined}
             rel={page?.homepageUrl ? "noreferrer" : undefined}
           >
-            {page?.icon ? (
+            {winter ? (
+              <>
+                <WinterMark className="size-7" />
+                <WinterFlakes />
+              </>
+            ) : page?.icon ? (
               <img src={page.icon} alt="" className="size-7" />
             ) : (
               <StatusPageHeaderBrandFallback title={page?.title} />

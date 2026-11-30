@@ -1,19 +1,19 @@
 "use client";
 
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@openstatus/ui/components/ui/chart";
 import { Skeleton } from "@openstatus/ui/components/ui/skeleton";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import dynamic from "next/dynamic";
 
 import type { Range } from "../../../../../lib/oeffigo/availability";
 import type { Outside, Target } from "../../../../../lib/oeffigo/outside";
 
 type Locale = "de" | "en";
+
+// recharts is the largest client dependency; the chart sits below the fold.
+const OutsideChart = dynamic(
+  () => import("./outside-chart").then((m) => m.OutsideChart),
+  { ssr: false, loading: () => <Skeleton className="h-40 w-full" /> },
+);
 
 const copy = {
   de: {
@@ -63,17 +63,6 @@ function joinList(locale: Locale, items: string[]) {
   return `${items.slice(0, -1).join(", ")} ${copy[locale].and} ${items.at(-1)}`;
 }
 
-function tickLabel(locale: Locale, range: Range, t: number) {
-  const options: Intl.DateTimeFormatOptions =
-    range === "24h"
-      ? { hour: "2-digit", minute: "2-digit" }
-      : { day: "numeric", month: "numeric" };
-  return new Date(t).toLocaleString(locale === "de" ? "de-AT" : "en-GB", {
-    timeZone: "Europe/Vienna",
-    ...options,
-  });
-}
-
 export function OutsideSection({
   locale,
   range,
@@ -102,10 +91,6 @@ export function OutsideSection({
     ),
   );
   const unavailable = isError || data?.available === false;
-  const config = {
-    p50: { label: text.median, color: "var(--foreground)" },
-    p95: { label: text.slow, color: "var(--muted-foreground)" },
-  } satisfies ChartConfig;
   const from = data?.from ? new Date(data.from) : null;
   const fromLabel = from?.toLocaleDateString(
     locale === "de" ? "de-AT" : "en-GB",
@@ -148,75 +133,12 @@ export function OutsideSection({
               {!data ? (
                 <Skeleton className="h-40 w-full" />
               ) : (
-                <ChartContainer config={config} className="h-40 w-full">
-                  <LineChart
-                    data={data.series[id]}
-                    margin={{ left: 0, right: 8, top: 4, bottom: 0 }}
-                  >
-                    <CartesianGrid vertical={false} />
-                    <XAxis
-                      dataKey="t"
-                      type="number"
-                      scale="time"
-                      domain={["dataMin", "dataMax"]}
-                      tickLine={false}
-                      axisLine={false}
-                      minTickGap={32}
-                      tickFormatter={(t: number) => tickLabel(locale, range, t)}
-                      className="font-mono text-[10px]"
-                    />
-                    <YAxis
-                      width={44}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(v: number) => `${v} ms`}
-                      className="font-mono text-[10px]"
-                    />
-                    <ChartTooltip
-                      content={
-                        <ChartTooltipContent
-                          labelFormatter={(_, payload) =>
-                            tickLabel(
-                              locale,
-                              "24h",
-                              Number(payload?.[0]?.payload?.t),
-                            ) +
-                            (range === "24h"
-                              ? ""
-                              : `, ${tickLabel(locale, "7d", Number(payload?.[0]?.payload?.t))}`)
-                          }
-                          formatter={(value, name) => (
-                            <span className="flex w-full justify-between gap-4">
-                              <span>
-                                {config[name as "p50" | "p95"]?.label}
-                              </span>
-                              <span className="font-mono tabular-nums">
-                                {value} ms
-                              </span>
-                            </span>
-                          )}
-                        />
-                      }
-                    />
-                    <Line
-                      dataKey="p95"
-                      stroke="var(--color-p95)"
-                      strokeDasharray="3 3"
-                      dot={false}
-                      strokeWidth={1}
-                      isAnimationActive={false}
-                      connectNulls={false}
-                    />
-                    <Line
-                      dataKey="p50"
-                      stroke="var(--color-p50)"
-                      dot={false}
-                      strokeWidth={1.5}
-                      isAnimationActive={false}
-                      connectNulls={false}
-                    />
-                  </LineChart>
-                </ChartContainer>
+                <OutsideChart
+                  series={data.series[id]}
+                  locale={locale}
+                  range={range}
+                  labels={{ p50: text.median, p95: text.slow }}
+                />
               )}
             </figure>
           ))}

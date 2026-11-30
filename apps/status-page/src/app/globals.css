@@ -40,13 +40,16 @@
   font-family: var(--font-sans);
 }
 
+/* Transform and opacity only, so the live dot never repaints the page. */
 @keyframes og-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--og-tone) 60%, transparent);
+    opacity: 0.6;
+    transform: scale(1);
   }
   70%,
   100% {
-    box-shadow: 0 0 0 0.5rem transparent;
+    opacity: 0;
+    transform: scale(3);
   }
 }
 
@@ -58,10 +61,47 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .og-pulse {
+    position: relative;
+  }
+  .og-pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--og-tone);
     animation: og-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   }
 
   [data-slot="status-bar"] {
     animation: og-fade 0.5s ease-out backwards;
+  }
+}
+
+/* Winter in the header (first Sunday of Advent to 6 January, see season.ts).
+   Ice blue on light paper, snow on the dark one; never a status colour. */
+.og-flakes {
+  --og-flake: #63c5f5;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--og-flake);
+}
+.dark .og-flakes {
+  --og-flake: #f3f8fd;
+}
+.og-flake {
+  position: absolute;
+}
+
+@keyframes og-flake-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-0.4rem) rotate(-30deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .og-flake {
+    animation: og-flake-settle 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
 }
